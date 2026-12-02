@@ -1,101 +1,104 @@
-import { useFrame, type ThreeEvent } from '@react-three/fiber';
+import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { useMemo, useRef } from 'react';
 import { DoubleSide, type Group, type Mesh } from 'three';
 import type { WardrobeItem } from '@/lib/types';
 import { clamp, DragRotate, type DragState } from './controls';
 import { aspectOf, useItemPicture, useTexture } from './textures';
 
-// Wardrobe dimensions (scene units ≈ metres × 2).
-export const W = 4.2;
-const H = 4.6;
-const D = 1.3;
-const T = 0.08; // panel thickness
-const RAIL_Y = 1.45;
-const TOP_SHELF_Y = 1.75;
-const FLOOR_Y = -H / 2 + T;
-const HANGER_GAP = 0.62;
-const INNER = W / 2 - T - 0.62; // half the usable rail width (keeps wide garments inside the walls)
+// An atelier display: a dark wall with one long, thin rail. Clothes hang close together on wire
+// hangers, overlapping a little, each casting a soft shadow on the wall. Shoes, bags and accessories sit
+// on a low ledge below. (Scene units: about half a metre each.)
+const RAIL_Y = 1.55;
+const RAIL_LENGTH = 40;
+const WALL_Z = -0.75;
+const HANGER_GAP = 0.68;
+const GARMENT_H = 2.1;
+const LEDGE_Y = -1.75;
 
-const COLORS = {
-  body: '#EEE9F7',
-  inner: '#F8F6FC',
-  edge: '#D9D1EA',
-  brass: '#C9A86A',
-  handle: '#B8975A',
-  hanger: '#7A5A3A',
-  light: '#FFE9C2',
+export const ATELIER = {
+  wall: '#383642',
+  floor: '#24222B',
+  rail: '#C8CBD2',
+  wire: '#B9BCC4',
+  ledge: '#3A3843',
 };
 
-/** Which part of the wardrobe a piece goes in. */
-export function placeOf(item: WardrobeItem): 'rail' | 'shelf' | 'floor' {
-  if (item.category === 'shoes') return 'floor';
-  if (item.category === 'bag' || item.category === 'accessory') return 'shelf';
-  return 'rail';
+/** Which part of the display a piece goes on. */
+export function placeOf(item: WardrobeItem): 'rail' | 'ledge' {
+  return item.category === 'shoes' || item.category === 'bag' || item.category === 'accessory' ? 'ledge' : 'rail';
 }
 
-/** How far the rail can scroll (scene units) to reach every hanging piece. */
+/** The rail scrolls from -range to +range (scene units) so every piece can be brought to the centre. */
 export function railScrollRange(count: number) {
-  return Math.max(0, (count - 1) * HANGER_GAP - INNER * 2);
+  return Math.max(0, ((count - 1) * HANGER_GAP) / 2);
 }
 
 /**
- * The 3D wardrobe: a lacquered armoire whose doors swing open, the user's clothes on hangers along a
- * brass rail (scrolled with `drag.scroll`), bags and accessories on the top shelf, shoes on the floor.
- * Tapping a piece selects it: it slides out towards the viewer, enlarged, and the rest dim.
+ * The 3D wardrobe. Drag (or `drag.scroll`) slides the rail; tapping a piece lifts it off the rail towards
+ * the viewer, turned to face front, at `focusX` (left of centre when a side panel is open), while the
+ * rest dim. Tap empty space to put it back.
  */
 export function Wardrobe3D({
   items,
   drag,
-  open,
   selectedId,
   onSelect,
+  focusX = 0,
   reduceMotion,
 }: {
   items: WardrobeItem[];
   drag: React.MutableRefObject<DragState>;
-  open: boolean;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  /** Where the picked piece is shown, in scene units from the centre. */
+  focusX?: number;
   reduceMotion?: boolean;
 }) {
   const rail = useMemo(() => items.filter((i) => placeOf(i) === 'rail'), [items]);
-  const shelf = useMemo(() => items.filter((i) => placeOf(i) === 'shelf').slice(0, 5), [items]);
-  const floor = useMemo(() => items.filter((i) => placeOf(i) === 'floor').slice(0, 5), [items]);
+  const ledge = useMemo(() => items.filter((i) => placeOf(i) === 'ledge').slice(0, 7), [items]);
   const railGroup = useRef<Group>(null);
-  // Start the rail centred when it is shorter than the wardrobe.
-  const railWidth = (rail.length - 1) * HANGER_GAP;
-  const railStart = railWidth < INNER * 2 ? -railWidth / 2 : -INNER;
+  const range = railScrollRange(rail.length);
+  const selectedIndex = rail.findIndex((i) => i.id === selectedId);
 
   useFrame((_, delta) => {
     const s = drag.current;
-    if (!s.dragging && s.mode === 'scroll' && Math.abs(s.velocity) > 0.0005) {
-      s.scroll = clamp(s.scroll + s.velocity, 0, railScrollRange(rail.length));
+    if (!s.dragging && Math.abs(s.velocity) > 0.0005) {
+      s.scroll = clamp(s.scroll + s.velocity, -range, range);
       s.velocity *= 0.9;
     }
-    if (railGroup.current) {
-      const target = -s.scroll;
-      railGroup.current.position.x += (target - railGroup.current.position.x) * (reduceMotion ? 1 : 1 - Math.pow(0.0005, Math.min(delta, 0.05)));
+    const g = railGroup.current;
+    if (g) {
+      // With a piece picked, the rail slides so the gap it left lines up behind it.
+      const target = selectedIndex >= 0 ? focusX - railX(selectedIndex, rail.length) : -s.scroll;
+      g.position.x += (target - g.position.x) * (reduceMotion ? 1 : 1 - Math.pow(0.001, Math.min(delta, 0.05)));
     }
   });
 
   return (
-    <DragRotate state={drag} minYaw={-0.6} maxYaw={0.6} reduceMotion={reduceMotion}>
-      <group position={[0, 0.1, 0]} onPointerMissed={() => onSelect(null)}>
-        <Cabinet open={open} reduceMotion={reduceMotion} />
-
-        {/* Rail and hangers */}
+    <DragRotate state={drag} minYaw={-0.25} maxYaw={0.25} reduceMotion={reduceMotion}>
+      <group onPointerMissed={() => onSelect(null)}>
+        <Room />
+        {/* The rail, with wall brackets */}
         <mesh position={[0, RAIL_Y, 0]} rotation={[0, 0, Math.PI / 2]}>
-          <cylinderGeometry args={[0.035, 0.035, W - T * 2, 16]} />
-          <meshStandardMaterial color={COLORS.brass} metalness={0.7} roughness={0.3} />
+          <cylinderGeometry args={[0.022, 0.022, RAIL_LENGTH, 12]} />
+          <meshStandardMaterial color={ATELIER.rail} metalness={0.35} roughness={0.3} />
         </mesh>
+        {[-12, -6, 0, 6, 12].map((x) => (
+          <mesh key={x} position={[x + 3, RAIL_Y, WALL_Z / 2]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.018, 0.018, -WALL_Z, 8]} />
+            <meshStandardMaterial color={ATELIER.rail} metalness={0.35} roughness={0.3} />
+          </mesh>
+        ))}
+
         <group ref={railGroup}>
           {rail.map((item, i) => (
             <Hanging
               key={item.id}
               item={item}
-              x={railStart + i * HANGER_GAP}
+              x={railX(i, rail.length)}
               index={i}
-              scroll={drag}
+              rail={railGroup}
+              focusX={focusX}
               selected={selectedId === item.id}
               dimmed={Boolean(selectedId) && selectedId !== item.id}
               onSelect={onSelect}
@@ -104,28 +107,20 @@ export function Wardrobe3D({
           ))}
         </group>
 
-        {/* Top shelf: bags and accessories */}
-        {shelf.map((item, i) => (
+        {/* Ledge: shoes, bags, accessories */}
+        <mesh position={[0, LEDGE_Y - 0.05, WALL_Z + 0.35]}>
+          <boxGeometry args={[RAIL_LENGTH, 0.1, 0.7]} />
+          <meshStandardMaterial color={ATELIER.ledge} roughness={0.8} />
+        </mesh>
+        {ledge.map((item, i) => (
           <Standing
             key={item.id}
             item={item}
-            position={[(i - (shelf.length - 1) / 2) * 0.75, TOP_SHELF_Y + T / 2, -0.1]}
-            height={0.55}
+            position={[(i - (ledge.length - 1) / 2) * 0.82, LEDGE_Y, WALL_Z + 0.4]}
+            height={item.category === 'shoes' ? 0.42 : 0.55}
             selected={selectedId === item.id}
             dimmed={Boolean(selectedId) && selectedId !== item.id}
-            onSelect={onSelect}
-          />
-        ))}
-
-        {/* Floor: shoes */}
-        {floor.map((item, i) => (
-          <Standing
-            key={item.id}
-            item={item}
-            position={[(i - (floor.length - 1) / 2) * 0.78, FLOOR_Y, 0.15]}
-            height={0.42}
-            selected={selectedId === item.id}
-            dimmed={Boolean(selectedId) && selectedId !== item.id}
+            focusX={focusX}
             onSelect={onSelect}
           />
         ))}
@@ -134,74 +129,68 @@ export function Wardrobe3D({
   );
 }
 
-/** The armoire: back, sides, top, bottom, top shelf, plinth, a warm light inside, and two doors. */
-function Cabinet({ open, reduceMotion }: { open: boolean; reduceMotion?: boolean }) {
-  const panel = (key: string, args: [number, number, number], position: [number, number, number], color = COLORS.body) => (
-    <mesh key={key} position={position} castShadow receiveShadow>
-      <boxGeometry args={args} />
-      <meshStandardMaterial color={color} roughness={0.55} metalness={0.05} />
-    </mesh>
-  );
+/** Rail position of the i-th of n hanging pieces (the row is centred on the rail). */
+function railX(i: number, n: number) {
+  return i * HANGER_GAP - ((n - 1) * HANGER_GAP) / 2;
+}
+
+/** The dark wall and floor, with a soft pool of light on the wall behind the rail. */
+function Room() {
   return (
     <group>
-      {panel('back', [W, H, T], [0, 0, -D / 2], COLORS.inner)}
-      {panel('left', [T, H, D], [-W / 2 + T / 2, 0, 0])}
-      {panel('right', [T, H, D], [W / 2 - T / 2, 0, 0])}
-      {panel('top', [W + 0.12, T * 1.6, D + 0.12], [0, H / 2 + T * 0.3, 0], COLORS.edge)}
-      {panel('bottom', [W, T, D], [0, -H / 2 + T / 2, 0])}
-      {panel('shelf', [W - T * 2, T * 0.8, D - 0.1], [0, TOP_SHELF_Y, -0.05], COLORS.inner)}
-      {panel('plinth', [W + 0.12, 0.18, D + 0.12], [0, -H / 2 - 0.09, 0], COLORS.edge)}
-      {/* Warm closet light under the top shelf */}
-      <mesh position={[0, TOP_SHELF_Y - 0.07, 0.2]}>
-        <boxGeometry args={[W * 0.6, 0.03, 0.06]} />
-        <meshBasicMaterial color={COLORS.light} />
+      <mesh position={[0, 0, WALL_Z]}>
+        <planeGeometry args={[60, 14]} />
+        <meshStandardMaterial color={ATELIER.wall} roughness={0.95} />
       </mesh>
-      <pointLight position={[0, TOP_SHELF_Y - 0.3, 0.4]} intensity={2.2} distance={6} decay={1.4} color={COLORS.light} />
-      <Door side="left" open={open} reduceMotion={reduceMotion} />
-      <Door side="right" open={open} reduceMotion={reduceMotion} />
+      <mesh position={[0, LEDGE_Y - 0.1, 3]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[60, 8]} />
+        <meshStandardMaterial color={ATELIER.floor} roughness={1} />
+      </mesh>
     </group>
   );
 }
 
-/** A door hinged on the wardrobe's outer edge; swings open to ~105° when `open`. */
-function Door({ side, open, reduceMotion }: { side: 'left' | 'right'; open: boolean; reduceMotion?: boolean }) {
-  const hinge = useRef<Group>(null);
-  const sign = side === 'left' ? -1 : 1;
-  const width = W / 2;
-  useFrame((_, delta) => {
-    if (!hinge.current) return;
-    const target = open ? sign * -1.85 : 0;
-    const ease = reduceMotion ? 1 : 1 - Math.pow(0.02, Math.min(delta, 0.05));
-    hinge.current.rotation.y += (target - hinge.current.rotation.y) * ease;
-  });
+/** A wire hanger: hook over the rail, two sloping shoulders and a bottom bar. */
+function WireHanger({ width }: { width: number }) {
+  const half = width / 2;
+  const drop = 0.26;
+  const shoulder = Math.hypot(half, drop);
+  const angle = Math.atan2(drop, half);
+  const wire = <meshStandardMaterial color={ATELIER.wire} metalness={0.4} roughness={0.35} />;
   return (
-    <group ref={hinge} position={[sign * (W / 2), 0, D / 2 + T / 2]}>
-      <group position={[-sign * (width / 2), 0, 0]}>
-        <mesh castShadow>
-          <boxGeometry args={[width - 0.02, H, T]} />
-          <meshStandardMaterial color={COLORS.body} roughness={0.45} />
+    <group>
+      {/* Hook over the rail */}
+      <mesh position={[0, 0.05, 0]} rotation={[0, 0, Math.PI * 0.15]}>
+        <torusGeometry args={[0.06, 0.009, 6, 18, Math.PI * 1.3]} />
+        {wire}
+      </mesh>
+      <mesh position={[0, -0.05, 0]}>
+        <cylinderGeometry args={[0.009, 0.009, 0.1, 6]} />
+        {wire}
+      </mesh>
+      {/* Shoulders */}
+      {[-1, 1].map((side) => (
+        <mesh key={side} position={[(side * half) / 2, -0.1 - drop / 2, 0]} rotation={[0, 0, side * (Math.PI / 2 - angle)]}>
+          <cylinderGeometry args={[0.009, 0.009, shoulder, 6]} />
+          {wire}
         </mesh>
-        {/* Raised panel detail */}
-        <mesh position={[0, 0, T / 2 + 0.005]}>
-          <boxGeometry args={[width - 0.45, H - 0.6, 0.01]} />
-          <meshStandardMaterial color={COLORS.edge} roughness={0.6} />
-        </mesh>
-        {/* Handle near the meeting edge */}
-        <mesh position={[-sign * (width / 2 - 0.2), 0, T / 2 + 0.06]}>
-          <cylinderGeometry args={[0.025, 0.025, 0.7, 12]} />
-          <meshStandardMaterial color={COLORS.handle} metalness={0.8} roughness={0.25} />
-        </mesh>
-      </group>
+      ))}
+      {/* Bottom bar */}
+      <mesh position={[0, -0.1 - drop, 0]} rotation={[0, 0, Math.PI / 2]}>
+        <cylinderGeometry args={[0.009, 0.009, width, 6]} />
+        {wire}
+      </mesh>
     </group>
   );
 }
 
-/** A piece on a hanger: wooden hook and bar, the garment picture below it, gently swaying. */
+/** A piece on a wire hanger, with its shadow on the wall. */
 function Hanging({
   item,
   x,
   index,
-  scroll,
+  rail,
+  focusX,
   selected,
   dimmed,
   onSelect,
@@ -210,7 +199,8 @@ function Hanging({
   item: WardrobeItem;
   x: number;
   index: number;
-  scroll: React.MutableRefObject<DragState>;
+  rail: React.RefObject<Group | null>;
+  focusX: number;
   selected: boolean;
   dimmed: boolean;
   onSelect: (id: string | null) => void;
@@ -219,36 +209,43 @@ function Hanging({
   const texture = useTexture(useItemPicture(item));
   const group = useRef<Group>(null);
   const garment = useRef<Mesh>(null);
-  const aspect = aspectOf(texture);
-  const height = 2.05;
-  const width = Math.min(1.25, height * aspect);
-  // Each hanger sits at a slight angle so the row reads in depth.
-  const baseAngle = ((index % 3) - 1) * 0.22;
+  const shadow = useRef<Mesh>(null);
+  const width = Math.min(1.45, GARMENT_H * aspectOf(texture));
+  // Alternate depth a touch so overlapping pieces never flicker, and angle each one slightly.
+  const depth = (index % 2) * 0.06;
+  const baseAngle = -0.28 + ((index * 37) % 5) * 0.03;
 
   useFrame(({ clock }, delta) => {
     const g = group.current;
     if (!g) return;
     const dt = Math.min(delta, 0.05);
-    const ease = reduceMotion ? 1 : 1 - Math.pow(0.002, dt);
-    // Pieces scrolled outside the wardrobe hide; the selected piece comes forward and faces the viewer.
-    const worldX = x - scroll.current.scroll;
-    const inside = Math.abs(worldX) <= INNER + 0.05;
-    // Selected: move to the centre of the wardrobe (the rail group is offset by -scroll).
-    const targetX = selected ? scroll.current.scroll : x;
-    g.position.x += (targetX - g.position.x) * ease;
-    const targetZ = selected ? 1.9 : 0;
-    const targetY = RAIL_Y + (selected ? -0.2 : 0);
-    const targetScale = selected ? 1.35 : inside ? 1 : 0.001;
+    const ease = reduceMotion ? 1 : 1 - Math.pow(0.003, dt);
+    // Picked: lifted off the rail towards the viewer at focusX (the rail group moves, so undo its offset).
+    const railOffset = rail.current?.position.x ?? 0;
+    const targetX = selected ? focusX - railOffset : x;
+    const targetY = selected ? RAIL_Y - 0.15 : RAIL_Y;
+    const targetZ = selected ? 1.6 : depth;
     const targetRot = selected ? 0 : baseAngle;
-    g.position.z += (targetZ - g.position.z) * ease;
+    const targetScale = selected ? 1.32 : 1;
+    g.position.x += (targetX - g.position.x) * ease;
     g.position.y += (targetY - g.position.y) * ease;
-    const sc = g.scale.x + (targetScale - g.scale.x) * ease;
-    g.scale.setScalar(sc);
+    g.position.z += (targetZ - g.position.z) * ease;
     g.rotation.y += (targetRot - g.rotation.y) * ease;
-    if (!reduceMotion) g.rotation.z = Math.sin(clock.elapsedTime * 1.1 + index) * 0.015;
+    g.scale.setScalar(g.scale.x + (targetScale - g.scale.x) * ease);
+    if (!reduceMotion) g.rotation.z = Math.sin(clock.elapsedTime * 0.9 + index * 1.7) * 0.012;
     if (garment.current) {
-      const material = garment.current.material as { opacity: number };
-      material.opacity += ((dimmed ? 0.35 : 1) - material.opacity) * ease;
+      const m = garment.current.material as { opacity: number };
+      m.opacity += ((dimmed ? 0.3 : 1) - m.opacity) * ease;
+    }
+    // The shadow stays on the wall, falling a little down and to the right of the piece; it grows
+    // softer and further away as the piece is lifted towards the viewer.
+    const s = shadow.current;
+    if (s) {
+      const lift = Math.max(0, g.position.z - depth);
+      s.position.set(0.2 + lift * 0.12, -0.12 - GARMENT_H / 2 - 0.14 - lift * 0.1, (WALL_Z + 0.02 - g.position.z) / g.scale.x);
+      s.rotation.y = -g.rotation.y;
+      const m = s.material as { opacity: number };
+      m.opacity = (dimmed ? 0.15 : 0.6) / (1 + lift * 0.6);
     }
   });
 
@@ -258,40 +255,36 @@ function Hanging({
   };
 
   return (
-    <group ref={group} position={[x, RAIL_Y, 0]}>
-      {/* Hook */}
-      <mesh position={[0, 0.08, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[0.07, 0.012, 8, 20, Math.PI * 1.4]} />
-        <meshStandardMaterial color={COLORS.brass} metalness={0.7} roughness={0.3} />
-      </mesh>
-      {/* Shoulder bar */}
-      <mesh position={[0, -0.12, 0]}>
-        <boxGeometry args={[Math.max(0.7, width * 0.75), 0.05, 0.05]} />
-        <meshStandardMaterial color={COLORS.hanger} roughness={0.6} />
-      </mesh>
-      {/* The garment */}
-      <mesh ref={garment} position={[0, -0.12 - height / 2, 0.02]} onClick={pick}>
-        <planeGeometry args={[width, height]} />
+    <group ref={group} position={[x, RAIL_Y, depth]}>
+      <WireHanger width={Math.max(0.7, Math.min(width * 0.72, 1))} />
+      <mesh ref={garment} position={[0, -0.12 - GARMENT_H / 2, 0.01]} onClick={pick}>
+        <planeGeometry args={[width, GARMENT_H]} />
         {texture ? (
-          // Unlit: a clothing photo should look exactly like the photo, not shaded like the cabinet.
-          // `key` makes this a new material (not the placeholder's, reused with the map added), and the
-          // colour is set explicitly: a reused material can keep a black colour once `color` is removed.
+          // Unlit, so a clothing photo looks exactly like the photo. `key` makes a fresh material when the
+          // picture arrives, and the colour is explicit (a reused material can keep a stale colour).
           <meshBasicMaterial key="photo" map={texture} color="#FFFFFF" transparent alphaTest={0.05} side={DoubleSide} toneMapped={false} />
         ) : (
-          <meshBasicMaterial key="placeholder" color="#D9D1EA" transparent side={DoubleSide} />
+          <meshBasicMaterial key="placeholder" color="#5A5766" transparent side={DoubleSide} />
         )}
       </mesh>
+      {texture ? (
+        <mesh ref={shadow} renderOrder={-1}>
+          <planeGeometry args={[width * 1.04, GARMENT_H * 1.03]} />
+          <meshBasicMaterial key="shadow" map={texture} color="#000000" transparent depthWrite={false} opacity={0.42} />
+        </mesh>
+      ) : null}
     </group>
   );
 }
 
-/** A piece standing on a shelf or the floor (shoes, bags, accessories). */
+/** A piece standing on the ledge (shoes, bags, accessories). */
 function Standing({
   item,
   position,
   height,
   selected,
   dimmed,
+  focusX,
   onSelect,
 }: {
   item: WardrobeItem;
@@ -299,6 +292,7 @@ function Standing({
   height: number;
   selected: boolean;
   dimmed: boolean;
+  focusX: number;
   onSelect: (id: string | null) => void;
 }) {
   const texture = useTexture(useItemPicture(item));
@@ -308,14 +302,15 @@ function Standing({
   useFrame((_, delta) => {
     const g = group.current;
     if (!g) return;
-    const ease = 1 - Math.pow(0.002, Math.min(delta, 0.05));
-    const targetZ = selected ? 1.9 : 0;
-    const targetScale = selected ? 2.2 : 1;
-    g.position.z += (position[2] + targetZ - g.position.z) * ease;
-    g.scale.setScalar(g.scale.x + (targetScale - g.scale.x) * ease);
+    const ease = 1 - Math.pow(0.003, Math.min(delta, 0.05));
+    const target = selected ? [focusX, -0.2, 1.6] : position;
+    g.position.x += (target[0] - g.position.x) * ease;
+    g.position.y += (target[1] - g.position.y) * ease;
+    g.position.z += (target[2] - g.position.z) * ease;
+    g.scale.setScalar(g.scale.x + ((selected ? 1.5 / height : 1) - g.scale.x) * ease);
     if (mesh.current) {
-      const material = mesh.current.material as { opacity: number };
-      material.opacity += ((dimmed ? 0.35 : 1) - material.opacity) * ease;
+      const m = mesh.current.material as { opacity: number };
+      m.opacity += ((dimmed ? 0.3 : 1) - m.opacity) * ease;
     }
   });
   return (
@@ -330,24 +325,33 @@ function Standing({
       >
         <planeGeometry args={[width, height]} />
         {texture ? (
-          // `key` makes this a new material (not the placeholder's, reused with the map added), and the
-          // colour is set explicitly: a reused material can keep a black colour once `color` is removed.
           <meshBasicMaterial key="photo" map={texture} color="#FFFFFF" transparent alphaTest={0.05} side={DoubleSide} toneMapped={false} />
         ) : (
-          <meshBasicMaterial key="placeholder" color="#D9D1EA" transparent side={DoubleSide} />
+          <meshBasicMaterial key="placeholder" color="#5A5766" transparent side={DoubleSide} />
         )}
       </mesh>
     </group>
   );
 }
 
-/** Lights for the wardrobe scene. */
+/** Gallery lighting: a soft fill, and a light from above that leaves a brighter pool on the wall. */
 export function WardrobeLights() {
   return (
     <>
-      <hemisphereLight args={['#FFFFFF', '#CFC6E6', 1.1]} />
-      <directionalLight position={[3, 5, 6]} intensity={1.6} />
-      <directionalLight position={[-4, 2, 3]} intensity={0.5} color="#E7E0FF" />
+      <hemisphereLight args={['#FFFFFF', '#2A2833', 1.5]} />
+      <spotLight position={[0, 6, 4]} angle={0.95} penumbra={1} intensity={70} distance={18} decay={1.6} />
+      <directionalLight position={[2, 3, 6]} intensity={0.35} />
     </>
   );
+}
+
+/** Eases the camera to distance `z` (closer on wide screens, so the clothes stay large), starting a
+ * little further back for a short dolly-in when the display appears. */
+export function CameraRig({ z, reduceMotion }: { z: number; reduceMotion?: boolean }) {
+  const camera = useThree((state) => state.camera);
+  useFrame((_, delta) => {
+    const ease = reduceMotion ? 1 : 1 - Math.pow(0.02, Math.min(delta, 0.05));
+    camera.position.z += (z - camera.position.z) * ease;
+  });
+  return null;
 }

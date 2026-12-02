@@ -1,168 +1,167 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
-import { Suspense, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
-import { useAppData } from '@/lib/data';
-import { fonts, radius, shadowFor, space, useTheme } from '@/lib/theme';
+import { Suspense, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { fonts, radius, space, useTheme } from '@/lib/theme';
 import { categoryLabel, type WardrobeItem } from '@/lib/types';
 import { Canvas3D } from '@/three/Canvas3D';
 import { useDragControls } from '@/three/controls';
-import { placeOf, railScrollRange, Wardrobe3D, WardrobeLights } from '@/three/Wardrobe3D';
-import { ItemThumb } from './ItemThumb';
+import { CameraRig, placeOf, railScrollRange, Wardrobe3D, WardrobeLights } from '@/three/Wardrobe3D';
 import { Text } from './Text';
-import { Button } from './ui';
 
-const STEP = 1.85; // rail scroll per arrow press (about three hangers)
+const STEP = 2.04; // rail slide per arrow press (three hangers)
+const PANEL_W = 340; // side panel width on wide screens
+const FOV = 38;
+const TAN = Math.tan(((FOV / 2) * Math.PI) / 180);
+
+// The display is a dark gallery in both themes, so its overlays use fixed light-on-dark colours.
+const INK = { text: '#F4F2F8', muted: '#A9A5B6', glass: 'rgba(255,255,255,0.10)', line: 'rgba(255,255,255,0.14)', panel: '#1E1C25' };
 
 /**
- * The Wardrobe tab's 3D closet: the user's (filtered) clothes inside a 3D armoire. Drag the top half to
- * slide the rail, the bottom half to turn the wardrobe; tap a piece to pull it out. Overlaid controls
- * open/close the doors and scroll the rail; the picked piece gets a panel with its actions.
+ * The Wardrobe tab's 3D display: the user's (filtered) clothes on a long rail along a dark wall, like an
+ * atelier's collection page. Drag to slide the rail; tap a piece to lift it off and open its details
+ * (a side panel on wide screens, a sheet at the bottom on phones).
  */
 export function Wardrobe3DView({ items, height, sample }: { items: WardrobeItem[]; height: number; /** Sample clothes: no item pages to open. */ sample?: boolean }) {
   const { colors, reduceMotion } = useTheme();
-  const { demoActive } = useAppData();
   const railCount = items.filter((i) => placeOf(i) === 'rail').length;
-  const maxScroll = railScrollRange(railCount);
+  const range = railScrollRange(railCount);
   const drag = useDragControls({
-    minYaw: -0.6,
-    maxYaw: 0.6,
-    sensitivity: 0.005,
-    scrollSensitivity: 0.012,
-    maxScroll,
-    modeFor: (y) => (y < 0.55 && maxScroll > 0 ? 'scroll' : 'rotate'),
+    sensitivity: 0.004,
+    scrollSensitivity: 0.011,
+    minScroll: -range,
+    maxScroll: range,
+    modeFor: () => 'scroll',
   });
-  const [open, setOpen] = useState(false);
+  const [size, setSize] = useState({ width: 0, height });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = selectedId ? items.find((i) => i.id === selectedId) : undefined;
-
-  // The doors swing open a moment after the wardrobe appears.
-  useEffect(() => {
-    const t = setTimeout(() => setOpen(true), reduceMotion ? 0 : 450);
-    return () => clearTimeout(t);
-  }, [reduceMotion]);
-
-  const nudge = drag.scrollBy;
+  const wide = size.width >= 760;
+  // Wide, short views: move the camera in so the clothes fill the height instead of floating small.
+  const cameraZ = size.width / Math.max(1, size.height) > 1.3 ? 7.4 : 9.2;
+  // On wide screens the picked piece moves left, into the space beside the panel (it is shown at z ≈ 1.6).
+  const focusX = wide && selected ? -(PANEL_W * TAN * (cameraZ - 1.6)) / Math.max(1, size.height) : 0;
 
   return (
-    <View style={[styles.wrap, { height, backgroundColor: colors.surfaceAlt }]}>
-      <View style={StyleSheet.absoluteFill} {...drag.panHandlers} onLayout={drag.onLayout}>
-        <Canvas3D style={StyleSheet.absoluteFill} camera={{ position: [0, 0.3, 9.2], fov: 38 }}>
+    <View
+      style={[styles.wrap, { height, backgroundColor: '#2E2C36' }]}
+      onLayout={(e) => setSize({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}
+    >
+      <View
+        style={StyleSheet.absoluteFill}
+        {...drag.panHandlers}
+        onLayout={(e) => drag.onLayout(e)}
+      >
+        <Canvas3D style={StyleSheet.absoluteFill} camera={{ position: [0, 0.35, 12], fov: FOV }}>
+          <CameraRig z={cameraZ} reduceMotion={reduceMotion} />
           <WardrobeLights />
           <Suspense fallback={null}>
-            <Wardrobe3D
-              items={items}
-              drag={drag.state}
-              open={open}
-              selectedId={selectedId}
-              onSelect={setSelectedId}
-              reduceMotion={reduceMotion}
-            />
+            <Wardrobe3D items={items} drag={drag.state} selectedId={selectedId} onSelect={setSelectedId} focusX={focusX} reduceMotion={reduceMotion} />
           </Suspense>
-          {/* Soft floor shadow */}
-          <mesh position={[0, -2.42, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <circleGeometry args={[3.4, 48]} />
-            <meshBasicMaterial color="#2A2238" transparent opacity={0.08} />
-          </mesh>
         </Canvas3D>
       </View>
 
-      {/* Top controls */}
+      {/* Header, like a collection page: title on the left, rail arrows on the right */}
       <View style={styles.topBar} pointerEvents="box-none">
-        <Pill
-          icon={open ? 'contract-outline' : 'expand-outline'}
-          label={open ? 'Close doors' : 'Open doors'}
-          onPress={() => {
-            setSelectedId(null);
-            setOpen(!open);
-          }}
-        />
-        {maxScroll > 0 ? (
+        <View pointerEvents="none">
+          <Text style={{ color: INK.muted, fontSize: 11, fontWeight: '700', letterSpacing: 1.6 }}>{sample ? 'SAMPLE COLLECTION' : 'YOUR COLLECTION'}</Text>
+          <Text style={{ color: INK.text, fontFamily: fonts.display, fontSize: 20 }}>
+            {items.length} piece{items.length === 1 ? '' : 's'}
+          </Text>
+        </View>
+        {range > 0 && !selected ? (
           <View style={{ flexDirection: 'row', gap: 6 }}>
-            <Round icon="chevron-back" label="Slide the rail left" onPress={() => nudge(-STEP)} />
-            <Round icon="chevron-forward" label="Slide the rail right" onPress={() => nudge(STEP)} />
+            <Round icon="chevron-back" label="Slide the rail left" onPress={() => drag.scrollBy(-STEP)} />
+            <Round icon="chevron-forward" label="Slide the rail right" onPress={() => drag.scrollBy(STEP)} />
           </View>
         ) : null}
       </View>
 
       {selected ? (
-        <View style={[styles.panel, { backgroundColor: colors.surface }, shadowFor(colors, true)]}>
-          <ItemThumb item={selected} size={56} />
-          <View style={{ flex: 1 }}>
-            <Text numberOfLines={1} style={{ color: colors.text, fontFamily: fonts.displaySemibold, fontSize: 17 }}>
-              {selected.name}
-            </Text>
-            <Text style={{ color: colors.textMuted, fontSize: 13 }}>
-              {categoryLabel(selected.category)}
-              {selected.times_worn ? ` · worn ${selected.times_worn}×` : ''}
-            </Text>
-          </View>
-          {sample ? (
-            <Text style={{ color: colors.textMuted, fontSize: 12 }}>Sample piece</Text>
-          ) : (
-          <>
-          <Button
-            variant="secondary"
-            title="View"
-            onPress={() => router.push({ pathname: '/item/[id]', params: { id: selected.id } })}
-            style={{ minHeight: 40, paddingHorizontal: space.md }}
-          />
-          <Button
-            variant="ink"
-            icon="sparkles"
-            title="Style it"
-            onPress={() => router.push({ pathname: '/stylist', params: { anchor: selected.id } })}
-            style={{ minHeight: 40, paddingHorizontal: space.md }}
-          />
-          </>
-          )}
-        </View>
+        <Details item={selected} sample={sample} wide={wide} onClose={() => setSelectedId(null)} accent={colors.primary} />
       ) : (
-        <View style={[styles.hint, { backgroundColor: colors.surface }]} pointerEvents="none">
-          <Ionicons name="hand-left-outline" size={14} color={colors.textMuted} />
-          <Text style={{ color: colors.textMuted, fontSize: 12 }}>
-            {maxScroll > 0 ? 'Swipe the rail · drag below to turn · tap a piece' : 'Drag to turn · tap a piece'}
-            {demoActive || sample ? ' · sample clothes' : ''}
-          </Text>
+        <View style={[styles.hint, { backgroundColor: INK.glass }]} pointerEvents="none">
+          <Ionicons name="hand-left-outline" size={14} color={INK.muted} />
+          <Text style={{ color: INK.muted, fontSize: 12 }}>Drag to slide the rail · tap a piece{sample ? ' · sample clothes' : ''}</Text>
         </View>
       )}
     </View>
   );
 }
 
-function Pill({ icon, label, onPress }: { icon: React.ComponentProps<typeof Ionicons>['name']; label: string; onPress: () => void }) {
-  const { colors } = useTheme();
+/** The picked piece's details: a panel on the right (wide) or a sheet along the bottom (phones). */
+function Details({ item, sample, wide, onClose, accent }: { item: WardrobeItem; sample?: boolean; wide: boolean; onClose: () => void; accent: string }) {
+  const facts = [item.material, item.subcategory, item.times_worn ? `Worn ${item.times_worn}×` : 'Not worn yet'].filter(Boolean) as string[];
   return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      style={({ pressed }) => [styles.pill, { backgroundColor: colors.text, transform: [{ scale: pressed ? 0.96 : 1 }] }]}
-    >
-      <Ionicons name={icon} size={15} color={colors.background} />
-      <Text style={{ color: colors.background, fontWeight: '600', fontSize: 13 }}>{label}</Text>
-    </Pressable>
+    <View style={[wide ? styles.side : styles.sheet, { backgroundColor: INK.panel, borderColor: INK.line }]}>
+      <ScrollView contentContainerStyle={{ gap: space.sm }} showsVerticalScrollIndicator={false}>
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: space.sm }}>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={{ color: INK.muted, fontSize: 11, fontWeight: '700', letterSpacing: 1.4 }}>{categoryLabel(item.category).toUpperCase()}</Text>
+            <Text numberOfLines={2} style={{ color: INK.text, fontFamily: fonts.display, fontSize: wide ? 26 : 20, lineHeight: wide ? 30 : 24 }}>
+              {item.name}
+            </Text>
+          </View>
+          <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Put it back on the rail" hitSlop={10} style={[styles.close, { backgroundColor: INK.glass }]}>
+            <Ionicons name="close" size={18} color={INK.text} />
+          </Pressable>
+        </View>
+        {item.description && wide ? <Text style={{ color: INK.muted, fontSize: 14, lineHeight: 20 }}>{item.description}</Text> : null}
+        <View style={styles.chips}>
+          {[...item.colors, ...facts].slice(0, wide ? 8 : 4).map((f) => (
+            <View key={f} style={[styles.chip, { borderColor: INK.line }]}>
+              <Text style={{ color: INK.text, fontSize: 12 }}>{f}</Text>
+            </View>
+          ))}
+        </View>
+        {sample ? (
+          <Text style={{ color: INK.muted, fontSize: 13 }}>A sample piece. Add your own clothes and they hang here instead.</Text>
+        ) : (
+          <View style={{ flexDirection: wide ? 'column' : 'row', gap: space.sm, marginTop: 2 }}>
+            <Pressable
+              onPress={() => router.push({ pathname: '/stylist', params: { anchor: item.id } })}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.cta, { backgroundColor: accent, opacity: pressed ? 0.85 : 1, flex: wide ? undefined : 1 }]}
+            >
+              <Ionicons name="sparkles" size={15} color="#1B1726" />
+              <Text style={{ color: '#1B1726', fontWeight: '700' }}>Style it</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => router.push({ pathname: '/item/[id]', params: { id: item.id } })}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.cta, { borderWidth: 1, borderColor: INK.line, opacity: pressed ? 0.7 : 1, flex: wide ? undefined : 1 }]}
+            >
+              <Text style={{ color: INK.text, fontWeight: '600' }}>View details</Text>
+            </Pressable>
+          </View>
+        )}
+      </ScrollView>
+    </View>
   );
 }
 
 function Round({ icon, label, onPress }: { icon: 'chevron-back' | 'chevron-forward'; label: string; onPress: () => void }) {
-  const { colors } = useTheme();
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={label}
-      style={({ pressed }) => [styles.round, { backgroundColor: colors.surface, transform: [{ scale: pressed ? 0.92 : 1 }] }, shadowFor(colors)]}
+      style={({ pressed }) => [styles.round, { backgroundColor: INK.glass, borderColor: INK.line, transform: [{ scale: pressed ? 0.92 : 1 }] }]}
     >
-      <Ionicons name={icon} size={20} color={colors.text} />
+      <Ionicons name={icon} size={20} color={INK.text} />
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   wrap: { width: '100%', borderRadius: radius.lg + 4, overflow: 'hidden' },
-  topBar: { position: 'absolute', top: space.md, left: space.md, right: space.md, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  pill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 9, borderRadius: radius.pill },
-  round: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  panel: { position: 'absolute', left: space.md, right: space.md, bottom: space.md, flexDirection: 'row', alignItems: 'center', gap: space.sm, padding: space.sm, paddingRight: space.md, borderRadius: radius.lg },
-  hint: { position: 'absolute', bottom: space.md, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.pill, opacity: 0.92 },
+  topBar: { position: 'absolute', top: space.md, left: space.lg, right: space.md, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  round: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
+  hint: { position: 'absolute', bottom: space.md, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.pill },
+  side: { position: 'absolute', top: space.md, right: space.md, bottom: space.md, width: PANEL_W - space.md, padding: space.lg, borderRadius: radius.lg, borderWidth: 1 },
+  sheet: { position: 'absolute', left: space.sm, right: space.sm, bottom: space.sm, maxHeight: '46%', padding: space.md, borderRadius: radius.lg, borderWidth: 1 },
+  close: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  chip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill, borderWidth: 1 },
+  cta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 44, paddingHorizontal: space.md, borderRadius: radius.pill },
 });
