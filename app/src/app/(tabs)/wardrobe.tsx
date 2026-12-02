@@ -5,7 +5,9 @@ import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput,
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ItemThumb } from '@/components/ItemThumb';
 import { Text } from '@/components/Text';
-import { Button, Card, Chip, EmptyState, FadeIn, IconButton, Muted, Title } from '@/components/ui';
+import { Button, Card, Chip, EmptyState, FadeIn, IconButton, Muted, Segmented, Title } from '@/components/ui';
+import { Wardrobe3DView } from '@/components/Wardrobe3DView';
+import { DEMO_ITEMS } from '@/demo/demoData';
 import { DemoBanner, DemoOnlyNote } from '@/demo/DemoBanner';
 import { useAppData } from '@/lib/data';
 import { fonts, radius, space, useTheme } from '@/lib/theme';
@@ -23,7 +25,9 @@ const SORT_ORDER = Object.keys(SORTS) as SortKey[];
 export default function Wardrobe() {
   const { colors } = useTheme();
   const { items, refreshItems, demoActive } = useAppData();
-  const { width } = useWindowDimensions();
+  const { width, height: windowHeight } = useWindowDimensions();
+  // The 3D closet is the main view; the grid is there for browsing and search results.
+  const [view, setView] = useState<'3d' | 'grid'>('3d');
   const [category, setCategory] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortKey>('newest');
@@ -73,6 +77,18 @@ export default function Wardrobe() {
           </View>
           {items.length > 0 ? <IconButton icon="stats-chart-outline" label="Wardrobe insights" tone="butter" onPress={() => router.push('/insights')} /> : null}
           {demoActive ? null : <Button title="Add" icon="add" onPress={() => router.push('/item/add')} style={{ paddingHorizontal: space.lg }} />}
+        </View>
+
+        <View style={{ paddingHorizontal: space.lg, paddingBottom: space.md }}>
+          <Segmented
+            label="Wardrobe view"
+            value={view}
+            onChange={setView}
+            options={[
+              { value: '3d', label: '3D closet', icon: 'cube-outline' },
+              { value: 'grid', label: 'Grid', icon: 'grid-outline' },
+            ]}
+          />
         </View>
 
         {items.length > 0 ? (
@@ -127,6 +143,25 @@ export default function Wardrobe() {
           </View>
         ) : null}
 
+        {view === '3d' ? (
+          <ScrollView contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: space.xxl, gap: space.md }}>
+            {items.length === 0 ? (
+              // An empty wardrobe shows sample clothes in 3D, with a way to add real ones.
+              <>
+                <Wardrobe3DView items={DEMO_ITEMS} sample height={Math.max(440, Math.min(680, windowHeight * 0.62))} />
+                <Card style={{ alignItems: 'center' }}>
+                  <Text style={{ color: colors.text, fontFamily: fonts.displaySemibold, fontSize: 18 }}>These are sample clothes</Text>
+                  <Muted style={{ textAlign: 'center' }}>Add your own pieces and they&apos;ll hang here instead.</Muted>
+                  {demoActive ? null : <Button title="Add your first piece" icon="camera-outline" onPress={() => router.push('/item/add')} />}
+                </Card>
+              </>
+            ) : filtered.length ? (
+              <Wardrobe3DView items={filtered} height={Math.max(440, Math.min(680, windowHeight * 0.62))} />
+            ) : (
+              <EmptyState icon="search-outline" tone="butter" title="No matches" message="Try another search or category." />
+            )}
+          </ScrollView>
+        ) : (
         <FlatList
           key={columns}
           data={filtered}
@@ -153,6 +188,7 @@ export default function Wardrobe() {
             </FadeIn>
           )}
         />
+        )}
       </View>
     </SafeAreaView>
   );

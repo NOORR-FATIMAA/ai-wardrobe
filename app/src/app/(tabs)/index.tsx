@@ -8,6 +8,8 @@ import { OutfitCard } from '@/components/OutfitCard';
 import { Text } from '@/components/Text';
 import { Body, Button, Card, FadeIn, Muted, Screen, SectionHeader, Skeleton, StatCard, Title, toneColors, type Tone } from '@/components/ui';
 import { AppTour } from '@/components/AppTour';
+import { Ring3DView } from '@/components/Scenes3D';
+import { DEMO_ITEMS } from '@/demo/demoData';
 import { DemoBanner } from '@/demo/DemoBanner';
 import { useAppData } from '@/lib/data';
 import { localDate } from '@/lib/dates';
@@ -102,6 +104,20 @@ export default function Home() {
           .map((a) => (
             <QuickAction key={a.label} {...a} />
           ))}
+      </FadeIn>
+
+      {/* The wardrobe as a turning 3D ring (sample clothes until the first piece is added). */}
+      <FadeIn delay={150} style={{ gap: space.sm }}>
+        <SectionHeader
+          title={items.length ? 'Your wardrobe in 3D' : 'Sample wardrobe in 3D'}
+          action={items.length ? 'Open the closet' : undefined}
+          onAction={() => router.push('/wardrobe')}
+        />
+        <Ring3DView
+          items={items.length ? recent : DEMO_ITEMS}
+          height={width >= 768 ? 360 : 300}
+          onPress={items.length ? (item) => router.push({ pathname: '/item/[id]', params: { id: item.id } }) : undefined}
+        />
       </FadeIn>
 
       {items.length === 0 ? (

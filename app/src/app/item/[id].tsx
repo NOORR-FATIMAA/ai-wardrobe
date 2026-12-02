@@ -1,9 +1,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState, type ComponentProps } from 'react';
-import { Alert, Platform, StyleSheet, View } from 'react-native';
+import { Alert, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { ItemForm } from '@/components/ItemForm';
 import { ItemThumb } from '@/components/ItemThumb';
+import { Turntable3DView } from '@/components/Scenes3D';
 import { Text } from '@/components/Text';
 import { Badge, Body, Button, EmptyState, ErrorText, Eyebrow, FadeIn, Screen, toneColors, type Tone } from '@/components/ui';
 import { DemoBanner, DemoOnlyNote } from '@/demo/DemoBanner';
@@ -43,6 +44,7 @@ export default function ItemDetail() {
   // Non-null only while editing; seeded from the item when editing starts.
   const [draft, setDraft] = useState<ItemDraft | null>(null);
   const [busy, setBusy] = useState(false);
+  const [in3D, setIn3D] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   if (!item) {
@@ -124,8 +126,17 @@ export default function ItemDetail() {
     <Screen edges={['bottom']}>
       <DemoBanner />
       {/* The piece in a studio frame, capped so a desktop window shows a product-sized photo. */}
-      <FadeIn style={[styles.stage, { backgroundColor: colors.photoTile }, shadowFor(colors)]}>
-        <ItemThumb item={item} fill fit="contain" bare />
+      <FadeIn style={[styles.stage, { backgroundColor: colors.photoTile, padding: in3D ? 0 : space.lg }, shadowFor(colors)]}>
+        {in3D ? <Turntable3DView item={item} style={[StyleSheet.absoluteFill, { borderRadius: 0, backgroundColor: 'transparent' }]} /> : <ItemThumb item={item} fill fit="contain" bare />}
+        <Pressable
+          onPress={() => setIn3D(!in3D)}
+          accessibilityRole="button"
+          accessibilityLabel={in3D ? 'Show the flat photo' : 'Show the piece in 3D'}
+          style={[styles.viewToggle, { backgroundColor: colors.surface }, shadowFor(colors)]}
+        >
+          <Ionicons name={in3D ? 'image-outline' : 'cube-outline'} size={14} color={colors.text} />
+          <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>{in3D ? 'Photo' : '3D'}</Text>
+        </Pressable>
         {item.ai_tagged && !item.user_verified ? (
           <View style={[styles.review, { backgroundColor: colors.text }]}>
             <Ionicons name="sparkles" size={12} color={colors.background} />
@@ -233,6 +244,7 @@ function Stat({ icon, value, label, tone }: { icon: ComponentProps<typeof Ionico
 
 const styles = StyleSheet.create({
   stage: { width: '100%', maxWidth: 420, aspectRatio: 1, alignSelf: 'center', borderRadius: radius.lg + 4, overflow: 'hidden', padding: space.lg },
+  viewToggle: { position: 'absolute', top: 12, right: 12, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999 },
   review: { position: 'absolute', top: 12, left: 12, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
   name: { fontFamily: fonts.display, fontSize: 32, lineHeight: 36, letterSpacing: -0.8 },
   swatches: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },

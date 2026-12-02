@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
 import { Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { ItemThumb } from '@/components/ItemThumb';
+import { Bars3DView } from '@/components/Scenes3D';
 import { Text } from '@/components/Text';
 import { Button, EmptyState, FadeIn, Muted, Screen, StatCard, Title, toneColors, type Tone } from '@/components/ui';
 import { DemoBanner } from '@/demo/DemoBanner';
@@ -91,6 +92,9 @@ export default function Insights() {
         {/* What you actually wear, by category */}
         <FadeIn delay={180} style={[styles.card, styles.half, { backgroundColor: colors.surface }, shadowFor(colors)]}>
           <SectionTitle icon="pie-chart-outline" tone="lavender" title="Worn by category" />
+          <Bars3DView
+            data={byCategory.map((c, i) => ({ label: c.category, share: c.share, color: [colors.primary, colors.mint, colors.butter, colors.coral][i % 4] }))}
+          />
           {byCategory.map((c, i) => (
             <View key={c.category} style={{ gap: 6 }}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
