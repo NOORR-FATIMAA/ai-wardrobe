@@ -5,6 +5,7 @@ import { Alert, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { ItemForm } from '@/components/ItemForm';
 import { ItemThumb } from '@/components/ItemThumb';
 import { Turntable3DView } from '@/components/Scenes3D';
+import { StudioPhotoCard } from '@/components/StudioPhotoCard';
 import { Text } from '@/components/Text';
 import { Badge, Body, Button, EmptyState, ErrorText, Eyebrow, FadeIn, Screen, toneColors, type Tone } from '@/components/ui';
 import { DemoBanner, DemoOnlyNote } from '@/demo/DemoBanner';
@@ -193,6 +194,8 @@ export default function ItemDetail() {
           <Body style={{ flex: 1, fontSize: 15 }}>{item.notes}</Body>
         </View>
       ) : null}
+
+      {demoActive ? null : <StudioPhotoCard item={item} />}
 
       <ErrorText message={error} />
       <Button

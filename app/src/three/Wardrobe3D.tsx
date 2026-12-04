@@ -1,8 +1,9 @@
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { useMemo, useRef } from 'react';
-import { DoubleSide, type Group, type Mesh } from 'three';
+import { BufferAttribute, Color, DoubleSide, PlaneGeometry, type Group, type Mesh } from 'three';
 import type { WardrobeItem } from '@/lib/types';
 import { clamp, DragRotate, type DragState } from './controls';
+import { garmentGeometry, useInflatedMaterial } from './inflate';
 import { aspectOf, useItemPicture, useTexture } from './textures';
 
 // An atelier display: a dark wall with one long, thin rail. Clothes hang close together on wire
@@ -11,13 +12,15 @@ import { aspectOf, useItemPicture, useTexture } from './textures';
 const RAIL_Y = 1.55;
 const RAIL_LENGTH = 40;
 const WALL_Z = -0.75;
-const HANGER_GAP = 0.68;
-const GARMENT_H = 2.1;
+const HANGER_GAP = 0.8;
+const GARMENT_H = 2.35;
+const GARMENT_DEPTH = 0.24; // how far the thickest part of a garment stands out (it is 3D, not a card)
 const LEDGE_Y = -1.75;
 
 export const ATELIER = {
-  wall: '#383642',
-  floor: '#24222B',
+  wallTop: '#4B4E5D',
+  wallBottom: '#2A2C36',
+  floor: '#30323C',
   rail: '#C8CBD2',
   wire: '#B9BCC4',
   ledge: '#3A3843',
@@ -134,17 +137,30 @@ function railX(i: number, n: number) {
   return i * HANGER_GAP - ((n - 1) * HANGER_GAP) / 2;
 }
 
-/** The dark wall and floor, with a soft pool of light on the wall behind the rail. */
+/** The studio: a slate wall that is lighter at the top (like a lit gallery wall) and a darker floor. */
 function Room() {
+  const wall = useMemo(() => {
+    const geometry = new PlaneGeometry(60, 14, 1, 12);
+    const top = new Color(ATELIER.wallTop);
+    const bottom = new Color(ATELIER.wallBottom);
+    const position = geometry.getAttribute('position');
+    const colors = new Float32Array(position.count * 3);
+    for (let i = 0; i < position.count; i++) {
+      const t = Math.min(1, Math.max(0, (position.getY(i) + 3) / 8));
+      const c = bottom.clone().lerp(top, t * t);
+      colors.set([c.r, c.g, c.b], i * 3);
+    }
+    geometry.setAttribute('color', new BufferAttribute(colors, 3));
+    return geometry;
+  }, []);
   return (
     <group>
-      <mesh position={[0, 0, WALL_Z]}>
-        <planeGeometry args={[60, 14]} />
-        <meshStandardMaterial color={ATELIER.wall} roughness={0.95} />
+      <mesh position={[0, 0, WALL_Z]} geometry={wall}>
+        <meshStandardMaterial vertexColors roughness={0.95} />
       </mesh>
       <mesh position={[0, LEDGE_Y - 0.1, 3]} rotation={[-Math.PI / 2, 0, 0]}>
         <planeGeometry args={[60, 8]} />
-        <meshStandardMaterial color={ATELIER.floor} roughness={1} />
+        <meshStandardMaterial color={ATELIER.floor} roughness={0.7} />
       </mesh>
     </group>
   );
@@ -184,7 +200,7 @@ function WireHanger({ width }: { width: number }) {
   );
 }
 
-/** A piece on a wire hanger, with its shadow on the wall. */
+/** A piece on a wire hanger: a 3D garment (front and back), with its shadow on the wall. */
 function Hanging({
   item,
   x,
@@ -208,44 +224,51 @@ function Hanging({
 }) {
   const texture = useTexture(useItemPicture(item));
   const group = useRef<Group>(null);
-  const garment = useRef<Mesh>(null);
   const shadow = useRef<Mesh>(null);
-  const width = Math.min(1.45, GARMENT_H * aspectOf(texture));
-  // Alternate depth a touch so overlapping pieces never flicker, and angle each one slightly.
-  const depth = (index % 2) * 0.06;
-  const baseAngle = -0.28 + ((index * 37) % 5) * 0.03;
+  const width = Math.min(1.6, GARMENT_H * aspectOf(texture));
+  const material = useInflatedMaterial(texture, GARMENT_DEPTH, width, GARMENT_H);
+  const geometry = garmentGeometry(width, GARMENT_H);
+  // Alternate depth a touch so overlapping pieces never flicker, and vary each one's angle slightly.
+  const depth = (index % 2) * 0.09;
+  const baseAngle = ((index * 37) % 5 - 2) * 0.04;
 
   useFrame(({ clock }, delta) => {
     const g = group.current;
     if (!g) return;
     const dt = Math.min(delta, 0.05);
     const ease = reduceMotion ? 1 : 1 - Math.pow(0.003, dt);
-    // Picked: lifted off the rail towards the viewer at focusX (the rail group moves, so undo its offset).
     const railOffset = rail.current?.position.x ?? 0;
+    // Pieces turn towards the middle of the view, like clothes on a real rail seen from the front: the
+    // further to the side, the more you see of their side.
+    const worldX = x + railOffset;
+    const facing = Math.max(-0.75, Math.min(0.75, -worldX * 0.16));
+    // Picked: lifted off the rail towards the viewer at focusX (the rail group moves, so undo its offset).
     const targetX = selected ? focusX - railOffset : x;
-    const targetY = selected ? RAIL_Y - 0.15 : RAIL_Y;
-    const targetZ = selected ? 1.6 : depth;
-    const targetRot = selected ? 0 : baseAngle;
-    const targetScale = selected ? 1.32 : 1;
+    const targetY = selected ? RAIL_Y - 0.1 : RAIL_Y;
+    const targetZ = selected ? 1.5 : depth;
+    const swing = selected && !reduceMotion ? Math.sin(clock.elapsedTime * 0.6) * 0.35 : 0;
+    const targetRot = selected ? swing : baseAngle + facing;
+    const targetScale = selected ? 1.15 : 1;
     g.position.x += (targetX - g.position.x) * ease;
     g.position.y += (targetY - g.position.y) * ease;
     g.position.z += (targetZ - g.position.z) * ease;
     g.rotation.y += (targetRot - g.rotation.y) * ease;
     g.scale.setScalar(g.scale.x + (targetScale - g.scale.x) * ease);
     if (!reduceMotion) g.rotation.z = Math.sin(clock.elapsedTime * 0.9 + index * 1.7) * 0.012;
-    if (garment.current) {
-      const m = garment.current.material as { opacity: number };
-      m.opacity += ((dimmed ? 0.3 : 1) - m.opacity) * ease;
+    if (material) {
+      const target = dimmed ? 0.28 : 1;
+      material.opacity += (target - material.opacity) * ease;
+      material.transparent = material.opacity < 0.98;
     }
     // The shadow stays on the wall, falling a little down and to the right of the piece; it grows
     // softer and further away as the piece is lifted towards the viewer.
     const s = shadow.current;
     if (s) {
       const lift = Math.max(0, g.position.z - depth);
-      s.position.set(0.2 + lift * 0.12, -0.12 - GARMENT_H / 2 - 0.14 - lift * 0.1, (WALL_Z + 0.02 - g.position.z) / g.scale.x);
+      s.position.set(0.22 + lift * 0.12, -0.12 - GARMENT_H / 2 - 0.16 - lift * 0.1, (WALL_Z + 0.02 - g.position.z) / g.scale.x);
       s.rotation.y = -g.rotation.y;
       const m = s.material as { opacity: number };
-      m.opacity = (dimmed ? 0.15 : 0.6) / (1 + lift * 0.6);
+      m.opacity = (dimmed ? 0.1 : 0.32) / (1 + lift * 0.6);
     }
   });
 
@@ -256,21 +279,23 @@ function Hanging({
 
   return (
     <group ref={group} position={[x, RAIL_Y, depth]}>
-      <WireHanger width={Math.max(0.7, Math.min(width * 0.72, 1))} />
-      <mesh ref={garment} position={[0, -0.12 - GARMENT_H / 2, 0.01]} onClick={pick}>
-        <planeGeometry args={[width, GARMENT_H]} />
-        {texture ? (
-          // Unlit, so a clothing photo looks exactly like the photo. `key` makes a fresh material when the
-          // picture arrives, and the colour is explicit (a reused material can keep a stale colour).
-          <meshBasicMaterial key="photo" map={texture} color="#FFFFFF" transparent alphaTest={0.05} side={DoubleSide} toneMapped={false} />
-        ) : (
-          <meshBasicMaterial key="placeholder" color="#5A5766" transparent side={DoubleSide} />
-        )}
-      </mesh>
+      <WireHanger width={Math.max(0.75, Math.min(width * 0.72, 1.05))} />
+      {material ? (
+        <group position={[0, -0.14 - GARMENT_H / 2, 0]}>
+          <mesh geometry={geometry} material={material} onClick={pick} />
+          {/* The back: the same garment mirrored, bulging the other way */}
+          <mesh geometry={geometry} material={material} rotation={[0, Math.PI, 0]} onClick={pick} />
+        </group>
+      ) : (
+        <mesh position={[0, -0.14 - GARMENT_H / 2, 0]} onClick={pick}>
+          <planeGeometry args={[0.9, GARMENT_H * 0.8]} />
+          <meshBasicMaterial color="#555867" transparent opacity={0.5} side={DoubleSide} />
+        </mesh>
+      )}
       {texture ? (
         <mesh ref={shadow} renderOrder={-1}>
           <planeGeometry args={[width * 1.04, GARMENT_H * 1.03]} />
-          <meshBasicMaterial key="shadow" map={texture} color="#000000" transparent depthWrite={false} opacity={0.42} />
+          <meshBasicMaterial key="shadow" map={texture} color="#000000" transparent depthWrite={false} opacity={0.55} />
         </mesh>
       ) : null}
     </group>
@@ -334,13 +359,15 @@ function Standing({
   );
 }
 
-/** Gallery lighting: a soft fill, and a light from above that leaves a brighter pool on the wall. */
+/** Studio lighting: a soft key light from the front left, a cool rim light behind that outlines the
+ * garments' edges, a gentle fill, and a pool of light on the wall above the rail. */
 export function WardrobeLights() {
   return (
     <>
-      <hemisphereLight args={['#FFFFFF', '#2A2833', 1.5]} />
-      <spotLight position={[0, 6, 4]} angle={0.95} penumbra={1} intensity={70} distance={18} decay={1.6} />
-      <directionalLight position={[2, 3, 6]} intensity={0.35} />
+      <hemisphereLight args={['#FFFFFF', '#3A3C48', 0.85]} />
+      <directionalLight position={[-3.5, 4.5, 7]} intensity={2.1} />
+      <directionalLight position={[4, 3, -3]} intensity={1.3} color="#DDE4FF" />
+      <spotLight position={[0, 6, 4]} angle={0.95} penumbra={1} intensity={45} distance={18} decay={1.6} />
     </>
   );
 }

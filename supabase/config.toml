@@ -437,3 +437,6 @@ verify_jwt = false
 
 [functions.look-image]
 verify_jwt = false
+
+[functions.studio-photo]
+verify_jwt = false

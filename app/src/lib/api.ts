@@ -57,5 +57,8 @@ export const api = {
   lookImage: (params: { item_ids: string[]; missing_items: { name: string; category: string }[] }) =>
     invoke<{ path: string; url: string; cached: boolean }>('look-image', params),
 
+  /** AI studio photo of a piece: a clean, photorealistic cut-out made from its photo (two AI calls). */
+  studioPhoto: (itemId: string) => invoke<{ path: string; url: string }>('studio-photo', { item_id: itemId }),
+
   deleteAccount: () => invoke<{ deleted: boolean }>('delete-account', {}),
 };

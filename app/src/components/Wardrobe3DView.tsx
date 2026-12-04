@@ -7,6 +7,7 @@ import { categoryLabel, type WardrobeItem } from '@/lib/types';
 import { Canvas3D } from '@/three/Canvas3D';
 import { useDragControls } from '@/three/controls';
 import { CameraRig, placeOf, railScrollRange, Wardrobe3D, WardrobeLights } from '@/three/Wardrobe3D';
+import { isStudioPhoto } from './StudioPhotoCard';
 import { Text } from './Text';
 
 const STEP = 2.04; // rail slide per arrow press (three hangers)
@@ -38,7 +39,7 @@ export function Wardrobe3DView({ items, height, sample }: { items: WardrobeItem[
   const selected = selectedId ? items.find((i) => i.id === selectedId) : undefined;
   const wide = size.width >= 760;
   // Wide, short views: move the camera in so the clothes fill the height instead of floating small.
-  const cameraZ = size.width / Math.max(1, size.height) > 1.3 ? 7.4 : 9.2;
+  const cameraZ = size.width / Math.max(1, size.height) > 1.3 ? 6.9 : 8.6;
   // On wide screens the picked piece moves left, into the space beside the panel (it is shown at z ≈ 1.6).
   const focusX = wide && selected ? -(PANEL_W * TAN * (cameraZ - 1.6)) / Math.max(1, size.height) : 0;
 
@@ -114,6 +115,17 @@ function Details({ item, sample, wide, onClose, accent }: { item: WardrobeItem; 
             </View>
           ))}
         </View>
+        {!sample && item.image_path && !isStudioPhoto(item) ? (
+          <Pressable
+            onPress={() => router.push({ pathname: '/item/[id]', params: { id: item.id } })}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.studio, { borderColor: INK.line, opacity: pressed ? 0.7 : 1 }]}
+          >
+            <Ionicons name="sparkles-outline" size={15} color={accent} />
+            <Text style={{ color: INK.text, fontSize: 13, flex: 1 }}>Make it look real: create an AI studio photo</Text>
+            <Ionicons name="chevron-forward" size={15} color={INK.muted} />
+          </Pressable>
+        ) : null}
         {sample ? (
           <Text style={{ color: INK.muted, fontSize: 13 }}>A sample piece. Add your own clothes and they hang here instead.</Text>
         ) : (
@@ -161,6 +173,7 @@ const styles = StyleSheet.create({
   side: { position: 'absolute', top: space.md, right: space.md, bottom: space.md, width: PANEL_W - space.md, padding: space.lg, borderRadius: radius.lg, borderWidth: 1 },
   sheet: { position: 'absolute', left: space.sm, right: space.sm, bottom: space.sm, maxHeight: '46%', padding: space.md, borderRadius: radius.lg, borderWidth: 1 },
   close: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  studio: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, borderRadius: radius.md, borderWidth: 1, borderStyle: 'dashed' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   chip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill, borderWidth: 1 },
   cta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 44, paddingHorizontal: space.md, borderRadius: radius.pill },
