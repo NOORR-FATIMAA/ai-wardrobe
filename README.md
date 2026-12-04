@@ -300,6 +300,13 @@ Check Google's [pricing page](https://ai.google.dev/gemini-api/docs/pricing) for
   - **Region:** users in the EEA, UK and Switzerland may only be served on paid services.
   - **Age:** the terms require users to be 18 or older, and the app must not be aimed at under-18s.
 - Before launch: write a privacy policy, add an in-app data export, and confirm the AI provider's data-use terms match what the onboarding screen says.
+- **Background removal.**
+  - **On phones** it uses the system's own tools: Vision on iOS, ML Kit on Android.
+  - **In the browser** it uses [@imgly/background-removal](https://github.com/imgly/background-removal-js) with the `isnet_fp16` model.
+    - The photo stays on the device.
+    - The library and its model, about 80 MB, are downloaded from public CDNs (jsDelivr and IMG.LY's static host) the first time a cut-out is made, then cached by the browser.
+  - The original photo is kept. The cut-out is stored next to it as `<name>-cut.png`.
+  - **Licence:** `@imgly/background-removal` is **AGPL-3.0**. Using it in a publicly served web app may require publishing this app's source under the AGPL, or buying IMG.LY's commercial licence. Decide this before launch; the alternative is a server-side endpoint such as rembg.
 
 ## Roadmap
 

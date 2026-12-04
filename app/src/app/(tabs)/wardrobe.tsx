@@ -3,10 +3,10 @@ import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AtelierView } from '@/components/atelier/AtelierView';
 import { ItemThumb } from '@/components/ItemThumb';
 import { Text } from '@/components/Text';
 import { Button, Card, Chip, EmptyState, FadeIn, IconButton, Muted, Segmented, Title } from '@/components/ui';
-import { Wardrobe3DView } from '@/components/Wardrobe3DView';
 import { DEMO_ITEMS } from '@/demo/demoData';
 import { DemoBanner, DemoOnlyNote } from '@/demo/DemoBanner';
 import { useAppData } from '@/lib/data';
@@ -26,8 +26,9 @@ export default function Wardrobe() {
   const { colors } = useTheme();
   const { items, refreshItems, demoActive } = useAppData();
   const { width, height: windowHeight } = useWindowDimensions();
-  // The 3D closet is the main view; the grid is there for browsing and search results.
-  const [view, setView] = useState<'3d' | 'grid'>('3d');
+  // The atelier rail is the main view; the grid is there for browsing and search results.
+  const [view, setView] = useState<'collection' | 'grid'>('collection');
+  const [preview, setPreview] = useState(false);
   const [category, setCategory] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortKey>('newest');
@@ -38,20 +39,22 @@ export default function Wardrobe() {
   // sidebar takes 248 px from 768 px up).
   const contentWidth = Math.min(width >= 768 ? width - 248 : width, MAX_WIDTH);
   const columns = contentWidth < 520 ? 2 : contentWidth < 820 ? 3 : 4;
+  // The collection stage: tall enough for a long coat, never taller than the window allows.
+  const stageHeight = width < 700 ? 560 : Math.round(Math.max(520, Math.min(720, windowHeight * 0.72)));
   const present = CATEGORIES.filter((c) => items.some((i) => i.category === c.key));
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return items
       .filter((item) => {
-        if (category && item.category !== category) return false;
+        if (category && view === 'grid' && item.category !== category) return false;
         if (!q) return true;
         return [item.name, item.subcategory, item.material, item.pattern, ...item.colors, ...item.style_tags, ...item.occasions]
           .filter(Boolean)
           .some((field) => field!.toLowerCase().includes(q));
       })
       .sort(SORTS[sort].compare);
-  }, [items, category, query, sort]);
+  }, [items, category, query, sort, view]);
 
   async function onRefresh() {
     setRefreshing(true);
@@ -85,7 +88,7 @@ export default function Wardrobe() {
             value={view}
             onChange={setView}
             options={[
-              { value: '3d', label: '3D closet', icon: 'cube-outline' },
+              { value: 'collection', label: 'Collection', icon: 'shirt-outline' },
               { value: 'grid', label: 'Grid', icon: 'grid-outline' },
             ]}
           />
@@ -129,6 +132,7 @@ export default function Wardrobe() {
                 <Text style={{ color: colors.text, fontWeight: '600', fontSize: 14 }}>{SORTS[sort].label}</Text>
               </Pressable>
             </View>
+            {view === 'grid' ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
               <Chip label={`All · ${items.length}`} selected={!category} onPress={() => setCategory(null)} />
               {present.map((c) => (
@@ -140,25 +144,35 @@ export default function Wardrobe() {
                 />
               ))}
             </ScrollView>
+            ) : null}
           </View>
         ) : null}
 
-        {view === '3d' ? (
+        {view === 'collection' ? (
           <ScrollView contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: space.xxl, gap: space.md }}>
             {items.length === 0 ? (
-              // An empty wardrobe shows sample clothes in 3D, with a way to add real ones.
-              <>
-                <Wardrobe3DView items={DEMO_ITEMS} sample height={Math.max(440, Math.min(680, windowHeight * 0.62))} />
-                <Card style={{ alignItems: 'center' }}>
-                  <Text style={{ color: colors.text, fontFamily: fonts.displaySemibold, fontSize: 18 }}>These are sample clothes</Text>
-                  <Muted style={{ textAlign: 'center' }}>Add your own pieces and they&apos;ll hang here instead.</Muted>
-                  {demoActive ? null : <Button title="Add your first piece" icon="camera-outline" onPress={() => router.push('/item/add')} />}
-                </Card>
-              </>
+              // An empty wardrobe shows an empty rail, with an optional preview using sample clothes.
+              preview ? (
+                <>
+                  <AtelierView items={DEMO_ITEMS} sample height={stageHeight} />
+                  <Card style={{ alignItems: 'center' }}>
+                    <Text style={{ color: colors.text, fontFamily: fonts.displaySemibold, fontSize: 18 }}>These are sample clothes</Text>
+                    <Muted style={{ textAlign: 'center' }}>Add your own pieces and they&apos;ll hang here instead.</Muted>
+                    {demoActive ? null : <Button title="Add your first piece" icon="camera-outline" onPress={() => router.push('/item/add')} />}
+                  </Card>
+                </>
+              ) : (
+                <AtelierView
+                  items={[]}
+                  height={stageHeight}
+                  onAddFirst={demoActive ? undefined : () => router.push('/item/add')}
+                  onPreviewSample={() => setPreview(true)}
+                />
+              )
             ) : filtered.length ? (
-              <Wardrobe3DView items={filtered} height={Math.max(440, Math.min(680, windowHeight * 0.62))} />
+              <AtelierView items={filtered} height={stageHeight} />
             ) : (
-              <EmptyState icon="search-outline" tone="butter" title="No matches" message="Try another search or category." />
+              <EmptyState icon="search-outline" tone="butter" title="No matches" message="Try another search." />
             )}
           </ScrollView>
         ) : (

@@ -4,6 +4,7 @@ import { DEMO_MODE_AVAILABLE, setDemoActiveFlag } from '../demo/config';
 import { DEMO_ITEMS, DEMO_PROFILE } from '../demo/demoData';
 import { GUEST_MODE } from './guest';
 import { clearSignedUrlCache, signedUrls } from './images';
+import { clearCutouts } from './cutouts';
 import { supabase } from './supabase';
 import type { Profile, WardrobeItem } from './types';
 
@@ -120,6 +121,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     setItems([]);
     setImageUrls({});
     clearSignedUrlCache();
+    clearCutouts();
   }
 
   const [loadedFor, setLoadedFor] = useState<string | undefined>();

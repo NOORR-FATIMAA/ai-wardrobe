@@ -9,7 +9,8 @@ import { Badge, Body, Button, Card, ErrorText, FadeIn, Muted, Screen, Title } fr
 import { DEMO_IMAGES } from '@/demo/demoImages';
 import { api } from '@/lib/api';
 import { useAppData } from '@/lib/data';
-import { deleteWardrobePhoto, pickImage, preparePhoto, uploadWardrobePhoto, type PreparedPhoto } from '@/lib/images';
+import { cutoutPathFor, noteCutout } from '@/lib/cutouts';
+import { deleteWardrobePhoto, isCutout, pickImage, preparePhoto, uploadPhotoTo, uploadWardrobePhoto, type PreparedPhoto } from '@/lib/images';
 import { supabase } from '@/lib/supabase';
 import { fonts, radius, shadowFor, space, useTheme } from '@/lib/theme';
 import { categoryLabel, type ItemAnalysis, type ItemDraft } from '@/lib/types';
@@ -63,7 +64,6 @@ export default function AddItem() {
   const [saving, setSaving] = useState(false);
   const [savedCount, setSavedCount] = useState(0);
   const [photo, setPhoto] = useState<PreparedPhoto | null>(null);
-  const [switching, setSwitching] = useState(false);
   const showingCutout = Boolean(photo?.cutout && localUri === photo.cutout);
 
   async function start(source: 'camera' | 'library') {
@@ -82,10 +82,16 @@ export default function AddItem() {
     let path: string;
     try {
       const prepared = await preparePhoto(uri);
-      const chosen = prepared.cutout ?? prepared.original;
       setPhoto(prepared);
-      setLocalUri(chosen);
-      path = await uploadWardrobePhoto(chosen, session!.user.id);
+      setLocalUri(prepared.cutout ?? prepared.original);
+      // The original photo is the item's photo; its cut-out (background removed) is stored next to it
+      // for the wardrobe rail. A failed cut-out upload is made again later by the cut-out queue.
+      path = await uploadWardrobePhoto(prepared.original, session!.user.id);
+      if (prepared.cutout && !isCutout(path)) {
+        await uploadPhotoTo(prepared.cutout, cutoutPathFor(path), true)
+          .then(() => noteCutout(path))
+          .catch(() => undefined);
+      }
     } catch (e) {
       setError((e as Error).message);
       return setStage('pick');
@@ -126,22 +132,10 @@ export default function AddItem() {
     reset();
   }
 
-  /** Swaps between the background-removed cut-out and the original photo. */
-  async function switchPhoto() {
-    if (!photo?.cutout || !draft.image_path) return;
-    const next = localUri === photo.cutout ? photo.original : photo.cutout;
-    setSwitching(true);
-    setError(null);
-    try {
-      const previous = draft.image_path;
-      const path = await uploadWardrobePhoto(next, session!.user.id);
-      setDraft((d) => ({ ...d, image_path: path }));
-      setLocalUri(next);
-      await deleteWardrobePhoto(previous);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-    setSwitching(false);
+  /** Previews the background-removed cut-out or the original photo (both are kept). */
+  function switchPhoto() {
+    if (!photo?.cutout) return;
+    setLocalUri(localUri === photo.cutout ? photo.original : photo.cutout);
   }
 
   function reset() {
@@ -222,9 +216,8 @@ export default function AddItem() {
             <Button
               variant="secondary"
               icon={showingCutout ? 'image-outline' : 'cut-outline'}
-              title={showingCutout ? 'Background removed · use original photo' : 'Remove background'}
+              title={showingCutout ? 'Cut-out for your rail · show original' : 'Show cut-out'}
               onPress={switchPhoto}
-              loading={switching}
             />
           ) : null}
           {analysis && analysis.is_clothing ? (

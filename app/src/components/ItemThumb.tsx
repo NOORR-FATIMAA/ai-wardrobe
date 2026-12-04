@@ -3,6 +3,7 @@ import { Image } from 'expo-image';
 import { View } from 'react-native';
 import { DEMO_IMAGES } from '@/demo/demoImages';
 import { useAppData } from '@/lib/data';
+import { useCutoutUrl } from '@/lib/cutouts';
 import { isCutout } from '@/lib/images';
 import { radius, useTheme } from '@/lib/theme';
 import { CATEGORIES, type WardrobeItem } from '@/lib/types';
@@ -25,7 +26,10 @@ export function ItemThumb({
 }) {
   const { colors } = useTheme();
   const { imageUrls } = useAppData();
-  const uri = item.image_path ? imageUrls[item.image_path] : undefined;
+  // The garment's cut-out (background removed) when there is one, else the photo itself.
+  const cutout = useCutoutUrl(item);
+  const uri = cutout ?? (item.image_path ? imageUrls[item.image_path] : undefined);
+  const transparent = Boolean(cutout) || isCutout(item.image_path);
   // Demo mode: bundled illustrations (demo items have no photos).
   const illustration = uri ? undefined : DEMO_IMAGES[item.id];
   const icon = CATEGORIES.find((c) => c.key === item.category)?.icon ?? 'shirt-outline';
@@ -44,8 +48,8 @@ export function ItemThumb({
       {uri ? (
         <Image
           source={{ uri }}
-          style={{ flex: 1, margin: !bare && isCutout(item.image_path) ? 6 : 0 }}
-          contentFit={isCutout(item.image_path) ? 'contain' : fit}
+          style={{ flex: 1, margin: !bare && transparent ? 6 : 0 }}
+          contentFit={transparent ? 'contain' : fit}
           transition={150}
           recyclingKey={item.id}
         />
